@@ -19,7 +19,7 @@ class MissionPhase:
 
 @dataclass
 class SimulationParameters:
-    battry_capacity_kwh: float = 1.2
+    battery_capacity_kwh: float = 1.2
     initial_soc: float = .80
     target_soc: float = .65
     min_soc: float = .20
