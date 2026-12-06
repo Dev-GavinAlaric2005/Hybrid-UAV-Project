@@ -40,7 +40,8 @@ class SimulationParameters:
     terminal_soc_weight: float = 100.0
     mission: List[MissionPhase] = field(default_factory=list)
 
-    @dataclass
-    class SimulationResult:
-        data: pd.DataFrame
-        metrics: dict
+@dataclass
+class SimulationResult:
+    data: pd.DataFrame
+    metrics: dict
+
