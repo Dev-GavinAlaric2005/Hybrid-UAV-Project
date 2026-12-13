@@ -17,7 +17,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-streamlit run app.py
+python -m streamlit run main.py
 ```
 مرورگر معمولاً در نشانی `http://localhost:8501` باز می‌شود.
 

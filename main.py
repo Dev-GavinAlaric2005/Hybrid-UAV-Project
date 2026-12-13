@@ -1,10 +1,9 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
-from hybrid_uav.models import SimulationParameters, MissionPhase, ControllerType
-from hybrid_uav.simulation import simulate, compare_controllers
-from hybrid_uav.reports import build_excel, build_pdf
+from hybrid_uav.src.models import SimulationParameters, MissionPhase, ControllerType
+from hybrid_uav.src.simulation import simulate, compare_controllers
+from hybrid_uav.src.reports import build_excel, build_pdf
 
 st.set_page_config(page_title="Hybrid UAV | Energy Lab", page_icon="⚡", layout="wide")
 
