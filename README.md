@@ -1,42 +1,42 @@
-# Hybrid UAV Energy Management Lab
+# Hybrid UAV Energy Management Simulator
 
-رابط دسکتاپ‌مانند تحت وب محلی برای مدل آموزشی مدیریت انرژی پهپاد هیبریدی پیل سوختی/باتری.
+A Streamlit-based educational engineering simulator for a PEM fuel-cell / Li-ion battery hybrid UAV.
 
-## اجرا در Windows
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-streamlit run main.py
-```
+## Features
+- Configurable fuel-cell, battery, mission and optimizer parameters
+- Five-phase mission power profile
+- First-order fuel-cell response with ramp-rate and power limits
+- Battery SOC model with charge/discharge efficiencies
+- LHV-based hydrogen consumption estimate
+- Rule-based, discretized Dynamic Programming (DP), and receding-horizon MPC strategies
+- Interactive Plotly charts, CSV export, PDF comparison report
+- Unit tests
 
-## اجرا در Ubuntu
+## Run on Windows / Linux
 ```bash
-python3 -m venv .venv
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# Linux/macOS:
 source .venv/bin/activate
-python -m pip install --upgrade pip
 pip install -r requirements.txt
-python -m streamlit run main.py
+python -m streamlit run app.py
 ```
-مرورگر معمولاً در نشانی `http://localhost:8501` باز می‌شود.
+Open the local URL printed by Streamlit (usually http://localhost:8501).
 
-## اجزای مدل
-- تراز توان: `P_load = P_fc + P_battery + P_unserved`
-- قرارداد علامت: توان باتری مثبت = دشارژ؛ منفی = شارژ.
-- پیل سوختی: مدل مرتبه اول با محدودیت نرخ تغییر.
-- باتری: مدل SOC با راندمان جداگانه شارژ/دشارژ و محدودیت توان قابل دسترس بر اساس SOC.
-- هیدروژن: تخمین مصرف با راندمان ثابت و LHV برابر مقدار ورودی.
-- کنترل‌کننده‌ها: Rule-Based، DP با شبکه محدود حالت، MPC تقریبی با Beam Search و افق لغزان.
+## Run tests
+```bash
+pytest -q
+```
 
-## خروجی‌ها
-- Excel: خلاصه شاخص‌ها و داده‌های زمانی هر کنترل‌کننده.
-- PDF: خلاصه نتایج و نمونه‌ای از داده‌های زمانی.
+## Model equations and sign conventions
+- Positive battery power = discharge; negative = charge.
+- Bus power balance: `P_FC + P_batt = P_load / (1 - converter_loss)`.
+- Fuel-cell actuator: first-order response with a symmetric ramp-rate limiter.
+- Hydrogen flow: `m_dot = P_FC / (eta_FC * LHV_H2)`, where LHV is configured in J/g.
+- Battery SOC is updated using separate charge/discharge efficiencies and energy capacity.
 
-## محدودیت‌ها و ملاحظات علمی
-این نرم‌افزار مدل آموزشی سطح سیستم است و مدل الکتروشیمیایی دقیق PEMFC، ولتاژ/جریان، دما، فشار، آب‌رسانی، دینامیک مبدل و تخریب پیل سوختی را شامل نمی‌شود. راندمان پیل سوختی ثابت فرض شده است.
-DP روی شبکه گسسته SOC و توان پیل سوختی حل می‌شود و MPC از Beam Search محدود برای تقریب حل مسئله افق لغزان استفاده می‌کند؛ بنابراین هر دو تقریبی‌اند. کیفیت نتایج به اندازه شبکه DP، افق و پهنای Beam در MPC و گام زمانی وابسته است.
-در گزارش و مقایسه، هیدروژن به‌تنهایی معیار کافی نیست؛ SOC نهایی و انرژی/توان تأمین‌نشده نیز باید بررسی شوند. برای پژوهش نهایی، هم‌ترازی دقیق تابع هزینه و قیود و تحلیل همگرایی شبکه ضروری است.
+## Important engineering limitations
+This is a transparent, tunable lumped-parameter model intended for coursework, algorithm comparison and sensitivity studies. It is not a validated flight model. It does not resolve electrochemical polarization curves, reactant flow dynamics, compressor parasitics, thermal/water management, battery equivalent-circuit voltage dynamics, motor/propeller aerodynamics, altitude effects, or certified degradation laws. The FC efficiency is treated as a constant; for high-fidelity work, replace it with a measured efficiency map and validated component models.
 
-## پارامترهای پیش‌فرض
-همه مقادیر اولیه نمونه‌های آموزشی هستند، نه مشخصات تأییدشده یک پهپاد واقعی.
+DP uses a discretized two-state grid (SOC and actual FC power); grid quantization means it is an approximate optimum for the discretized model. MPC uses SLSQP optimization and a fallback command if optimization fails. Always inspect unmet energy and terminal SOC before comparing fuel use.
