@@ -20,7 +20,7 @@ python -m venv .venv
 # Linux/macOS:
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m streamlit run app.py
+python -m streamlit run main.py
 ```
 Open the local URL printed by Streamlit (usually http://localhost:8501).
 

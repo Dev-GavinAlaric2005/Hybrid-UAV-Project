@@ -1,3 +1,6 @@
+# ================================================================================#
+# OLD Code
+# ================================================================================#
 # import numpy as np
 # import pandas as pd
 # from .models import SimulationParameters, SimulationResult, ControllerType
@@ -172,4 +175,423 @@
 #
 # def compare_controllers(p):
 #     return {c.value: simulate(p, c) for c in ControllerType}
+# ================================================================================#
+# NEW Code
+# ================================================================================#
+# from dataclasses import dataclass
+# import numpy as np
+# import pandas as pd
+# from .models import mission_profile,hydrogen_rate_g_s
+# from .controllers import rule_controller, dp_policy,dp_controller,mpc_controller,feasible_step
+# from .config import PlantConfig,MissionConfig,OptimizerConfig
+#
+# @dataclass
+# class SimulationResult:
+#     data: pd.DataFrame
+#     summary: dict
+#
+# def simulate(method, cfg,mission,opt,t,loads,dp_data=None):
+#     cfg.validate(); mission.validate()
+#     soc=cfg.soc_initial; p_fc=cfg.fc_min
+#     h2=cfg.h2_initial_g
+#     rows=[]
+#     for k in range(len(t)-1):
+#         dt=float(t[k+1]-t[k])
+#         if method=="Rule-Based":
+#             ref=rule_controller(soc,p_fc,loads[k],dt,cfg)
+#         elif method=="DP(Dynamic-Programming)":
+#             ref=dp_controller(k,soc,p_fc,dp_data)
+#         elif method=="MPC(Model-Predictive-Control)":
+#             end=min(len(loads),k+opt.mpc_horizon)
+#             ref=mpc_controller(soc,p_fc,loads[k:end],dt,cfg,opt)
+#         else: raise ValueError("روش ناشناخته")
+#         print(f"DEBUG - Selected method: {method!r}")
+#     step=feasible_step(soc,p_fc,ref,loads[k],dt,cfg)
+#     if step is None:
+#         #If no feasible command exists, saturate battery contribution and record unmet load.
+#         pnext=p_fc
+#         desired=loads[k]/(1-cfg.converter_loss)-pnext
+#         pbatt=float(np.clip(desired,-cfg.battery_charge_max,cfg.battery_discharge_max))
+#         snext = float(
+#             np.clip(__import__("src.models", fromlist=["battery_step"]).battery_step(soc, pbatt, dt, cfg), cfg.soc_min,
+#                     cfg.soc_max))
+#         unmet = max(0.0, loads[k] / (1 - cfg.converter_loss) - pnext - pbatt)
+#     else:
+#         pnext, pbatt, snext = step;
+#         unmet = 0.0
+#     rate = hydrogen_rate_g_s(pnext, cfg)
+#     h2 = max(0.0, h2 - rate * dt)
+#     rows.append({"time_s": t[k], "load_power_w": loads[k], "fc_power_w": pnext,
+#                  "battery_power_w": pbatt, "soc": soc, "h2_remaining_g": h2,
+#                  "h2_rate_g_s": rate, "unmet_power_w": unmet})
+#     soc, p_fc = snext, pnext
+#
+#     df = pd.DataFrame(rows)
+#     consumed = cfg.h2_initial_g - h2
+#     dP = df.fc_power_w.diff().dropna()
+#     summary = {"روش": method, "هیدروژن مصرفی (g)": consumed, "SOC نهایی (%)": soc * 100,
+#                "انرژی تأمین‌نشده (Wh)": float(df.unmet_power_w.sum() * mission.dt / 3600),
+#                "RMS تغییر توان پیل (W)": float(np.sqrt(np.mean(dP.to_numpy() ** 2))) if len(dP) else 0.0,
+#                "حداقل SOC (%)": float(df.soc.min() * 100),
+#                "توان متوسط پیل (W)": float(df.fc_power_w.mean())}
+#     return SimulationResult(df, summary)
+#
+# def run_comparison(cfg,mission,opt):
+#     t,loads=mission_profile(mission)
+#     dp=dp_policy(loads,mission.dt,cfg,opt)
+#     out={}
+#     for method in ["Rule-based","DP","MPC"]:
+#         out[method]=simulate(method,cfg,mission,opt,t,loads,dp)
+#     return out
 
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from .models import (
+    mission_profile,
+    hydrogen_rate_g_s,
+    battery_step,
+)
+
+from .controllers import (
+    rule_controller,
+    dp_policy,
+    dp_controller,
+    mpc_controller,
+    feasible_step,
+)
+
+from .config import (
+    PlantConfig,
+    MissionConfig,
+    OptimizerConfig,
+)
+
+
+@dataclass
+class SimulationResult:
+    data: pd.DataFrame
+    summary: dict
+
+
+# ============================================================
+# Simulation Method Names
+# ============================================================
+
+METHOD_ALIASES = {
+    "Rule-Based": "Rule-Based",
+    "Rule-based": "Rule-Based",
+    "rule-based": "Rule-Based",
+
+    "DP": "DP(Dynamic-Programming)",
+    "DP(Dynamic-Programming)": "DP(Dynamic-Programming)",
+
+    "MPC": "MPC(Model-Predictive-Control)",
+    "MPC(Model-Predictive-Control)": "MPC(Model-Predictive-Control)",
+}
+
+
+# ============================================================
+# Main Simulation Function
+# ============================================================
+
+def simulate(method, cfg, mission, opt, t, loads, dp_data=None):
+    # Validate configurations
+    cfg.validate()
+    mission.validate()
+
+    # Normalize method name
+    method = METHOD_ALIASES.get(method, method)
+
+    supported_methods = [
+        "Rule-Based",
+        "DP(Dynamic-Programming)",
+        "MPC(Model-Predictive-Control)",
+    ]
+
+    if method not in supported_methods:
+        raise ValueError(
+            f"روش ناشناخته: {method!r}. "
+            f"روش‌های مجاز: {supported_methods}"
+        )
+
+    # Initial conditions
+    soc = cfg.soc_initial
+    p_fc = cfg.fc_min
+    h2 = cfg.h2_initial_g
+
+    rows = []
+
+    # ========================================================
+    # Time Simulation Loop
+    # ========================================================
+
+    for k in range(len(t) - 1):
+
+        dt = float(t[k + 1] - t[k])
+
+        if dt <= 0:
+            raise ValueError(
+                f"گام زمانی نامعتبر در اندیس {k}: {dt}"
+            )
+
+        # ----------------------------------------------------
+        # Controller Selection
+        # ----------------------------------------------------
+
+        if method == "Rule-Based":
+
+            ref = rule_controller(
+                soc,
+                p_fc,
+                loads[k],
+                dt,
+                cfg,
+            )
+
+        elif method == "DP(Dynamic-Programming)":
+
+            if dp_data is None:
+                raise ValueError(
+                    "داده‌های Dynamic Programming موجود نیستند."
+                )
+
+            ref = dp_controller(
+                k,
+                soc,
+                p_fc,
+                dp_data,
+            )
+
+        elif method == "MPC(Model-Predictive-Control)":
+
+            end = min(
+                len(loads),
+                k + opt.mpc_horizon,
+            )
+
+            ref = mpc_controller(
+                soc,
+                p_fc,
+                loads[k:end],
+                dt,
+                cfg,
+                opt,
+            )
+
+        # ----------------------------------------------------
+        # Feasibility Check
+        # ----------------------------------------------------
+
+        step = feasible_step(
+            soc,
+            p_fc,
+            ref,
+            loads[k],
+            dt,
+            cfg,
+        )
+
+        if step is None:
+
+            # No feasible command:
+            # Saturate battery contribution.
+
+            pnext = p_fc
+
+            desired = (
+                    loads[k] / (1 - cfg.converter_loss)
+                    - pnext
+            )
+
+            pbatt = float(
+                np.clip(
+                    desired,
+                    -cfg.battery_charge_max,
+                    cfg.battery_discharge_max,
+                )
+            )
+
+            snext = float(
+                np.clip(
+                    battery_step(
+                        soc,
+                        pbatt,
+                        dt,
+                        cfg,
+                    ),
+                    cfg.soc_min,
+                    cfg.soc_max,
+                )
+            )
+
+            unmet = max(
+                0.0,
+                loads[k] / (1 - cfg.converter_loss)
+                - pnext
+                - pbatt,
+            )
+
+        else:
+
+            pnext, pbatt, snext = step
+
+            pnext = float(pnext)
+            pbatt = float(pbatt)
+            snext = float(snext)
+
+            unmet = 0.0
+
+        # ----------------------------------------------------
+        # Hydrogen Consumption
+        # ----------------------------------------------------
+
+        rate = float(
+            hydrogen_rate_g_s(
+                pnext,
+                cfg,
+            )
+        )
+
+        h2_consumed = rate * dt
+
+        h2 = max(
+            0.0,
+            h2 - h2_consumed,
+        )
+
+        # ----------------------------------------------------
+        # Save Simulation Data
+        # ----------------------------------------------------
+
+        rows.append({
+
+            "time_s": float(t[k]),
+
+            "load_power_w": float(loads[k]),
+
+            "fc_power_w": pnext,
+
+            "battery_power_w": pbatt,
+
+            "soc": soc,
+
+            "h2_remaining_g": h2,
+
+            "h2_rate_g_s": rate,
+
+            "unmet_power_w": float(unmet),
+
+        })
+
+        # Update system states
+
+        soc = snext
+        p_fc = pnext
+
+    # ========================================================
+    # Results DataFrame
+    # ========================================================
+
+    df = pd.DataFrame(rows)
+
+    if df.empty:
+        raise ValueError(
+            "شبیه‌سازی هیچ گام زمانی معتبری تولید نکرد."
+        )
+
+    # ========================================================
+    # Performance Metrics
+    # ========================================================
+
+    consumed = cfg.h2_initial_g - h2
+
+    # Fuel cell power variation
+    dP = df["fc_power_w"].diff().dropna()
+
+    rms_power_change = (
+        float(np.sqrt(np.mean(dP.to_numpy() ** 2)))
+        if len(dP) > 0
+        else 0.0
+    )
+
+    # Unmet energy calculation using actual time steps
+    time_steps = np.diff(t).astype(float)
+
+    unmet_energy_wh = float(
+        np.sum(
+            df["unmet_power_w"].to_numpy()
+            * time_steps
+        ) / 3600.0
+    )
+
+    # Final summary
+    summary = {
+
+        "روش": method,
+
+        "هیدروژن مصرفی (g)": float(consumed),
+
+        "SOC نهایی (%)": float(soc * 100),
+
+        "انرژی تأمین‌نشده (Wh)": unmet_energy_wh,
+
+        "RMS تغییر توان پیل (W)": rms_power_change,
+
+        "حداقل SOC (%)": float(
+            df["soc"].min() * 100
+        ),
+
+        "توان متوسط پیل (W)": float(
+            df["fc_power_w"].mean()
+        ),
+
+    }
+
+    return SimulationResult(
+        data=df,
+        summary=summary,
+    )
+
+
+# ============================================================
+# Comparison Between Control Strategies
+# ============================================================
+
+def run_comparison(cfg, mission, opt):
+    # Generate mission profile
+    t, loads = mission_profile(mission)
+
+    # Dynamic Programming optimization
+    dp = dp_policy(
+        loads,
+        mission.dt,
+        cfg,
+        opt,
+    )
+
+    # Supported simulation methods
+    methods = [
+        "Rule-Based",
+        "DP(Dynamic-Programming)",
+        "MPC(Model-Predictive-Control)",
+    ]
+
+    results = {}
+
+    # Run all simulation methods
+    for method in methods:
+        results[method] = simulate(
+            method=method,
+            cfg=cfg,
+            mission=mission,
+            opt=opt,
+            t=t,
+            loads=loads,
+            dp_data=dp,
+        )
+
+    return results
